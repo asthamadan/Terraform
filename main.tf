@@ -1,8 +1,39 @@
-# Configure the Azure provider
+terraform {
+  required_providers {
+    azurerm = {
+      source  = "hashicorp/azurerm"
+      version = "~> 3.0"
+    }
+      }
+}
+
 provider "azurerm" {
   features {}
   subscription_id = var.subscription_id
 }
+terraform {
+  backend "azurerm" {
+    resource_group_name  = "Test_RG1"  
+    storage_account_name = "teststorageaccount7838"  
+    container_name       = "tfstate"
+    key                  = "prod/terraform.tfstate"  
+    # Optional: Use access_key for auth (less secure; prefer SP)
+    # access_key = "your-primary-access-key-from-output"
+  }
+}
+
+# Data source for existing Key Vault
+data "azurerm_key_vault" "existing" {
+  name                = var.existing_key_vault_name
+  resource_group_name = var.existing_key_vault_rg_name
+}
+resource "azurerm_key_vault_secret" "admin_pass" {
+  name         = var.key_vault_secret_name
+  value        = random_password.admin_pass.result
+  key_vault_id = data.azurerm_key_vault.existing.id
+  content_type = "password"
+}
+
 
 # Reference existing resource group for the VM
 data "azurerm_resource_group" "vm_rg" {
@@ -13,7 +44,6 @@ data "azurerm_resource_group" "vm_rg" {
 data "azurerm_resource_group" "vnet_rg" {
   name = var.vnet_resource_group_name
 }
-
 # Reference existing virtual network
 data "azurerm_virtual_network" "existing" {
   name                = var.vnet_name
@@ -26,78 +56,58 @@ data "azurerm_subnet" "existing" {
   virtual_network_name = var.vnet_name
   resource_group_name  = var.vnet_resource_group_name
 }
-resource "azurerm_public_ip" "public_ip" {
-  name                = "${var.vm_name}-nic_public"
-  location            = data.azurerm_resource_group.vm_rg.location
-  resource_group_name = data.azurerm_resource_group.vm_rg.name
-  allocation_method   = "Static"
-  sku = "Standard"
-}
 
-# Create network interface for the VM
-resource "azurerm_network_interface" "vm_nic" {
+# Public IP
+#resource "azurerm_public_ip" "public_ip" {
+ # name                = "${var.vm_name}-public-ip"
+ # location            = var.location
+  #resource_group_name = var.resource_group_name
+ # allocation_method   = "Dynamic"
+#}
+
+
+# Network Interface
+resource "azurerm_network_interface" "nic" {
   name                = "${var.vm_name}-nic"
-  location            = data.azurerm_resource_group.vm_rg.location
-  resource_group_name = data.azurerm_resource_group.vm_rg.name
+  location            = var.location
+  resource_group_name = var.resource_group_name
 
   ip_configuration {
     name                          = "internal"
     subnet_id                     = data.azurerm_subnet.existing.id
     private_ip_address_allocation = "Dynamic"
-    public_ip_address_id = azurerm_public_ip.public_ip.id
-  
     
   }
-
   tags = var.tags
 }
- 
 
-# Create Windows Server 2019 VM
+
+#Generate a secure random password
+resource "random_password" "admin_pass" {
+  length           = 16
+  special          = true
+  override_special = "!#$%&*@-"
+}
+# Windows Virtual Machine
 resource "azurerm_windows_virtual_machine" "vm" {
   name                  = var.vm_name
-  resource_group_name   = data.azurerm_resource_group.vm_rg.name
-  location              = data.azurerm_resource_group.vm_rg.location
-  size                  = var.vm_size
+  resource_group_name   = var.resource_group_name
+  location              = var.location
+  size                  = var.vm_size 
   admin_username        = var.admin_username
-  admin_password        = var.admin_password
-  network_interface_ids = [azurerm_network_interface.vm_nic.id]
+  admin_password        = azurerm_key_vault_secret.admin_pass.value
+  network_interface_ids = [azurerm_network_interface.nic.id]
 
   os_disk {
     caching              = "ReadWrite"
-    storage_account_type = "Standard_LRS"
+    storage_account_type = "StandardSSD_LRS"
   }
+
   source_image_reference {
     publisher = "MicrosoftWindowsServer"
     offer     = "WindowsServer"
-    sku       = "2019-datacenter-gensecond"
+    sku       = "2022-Datacenter-Azure-Edition"
     version   = "latest"
   }
 
-  tags = var.tags
-}
-# Custom Script Extension to install Zabbix, Trend Micro, and CrowdStrike
-resource "azurerm_virtual_machine_extension" "install_software" {
-  name                 = "install-software"
-  virtual_machine_id   = azurerm_windows_virtual_machine.vm.id
-  publisher            = "Microsoft.Compute"
-  type                 = "CustomScriptExtension"
-  type_handler_version = "1.10"
-
-  settings = <<SETTINGS
-    {
-      "script": "${base64encode(file("${path.module}/install_software.ps1"))}",
-      "commandToExecute": "powershell -ExecutionPolicy Unrestricted -EncodedCommand ${base64encode(file("${path.module}/install_software.ps1"))}"
-    }
-  SETTINGS
-}
-# Output VM details
-output "vm_private_ip" {
-  description = "Private IP address of the VM"
-  value       = azurerm_network_interface.vm_nic.private_ip_address
-}
-
-output "vm_name" {
-  description = "Name of the VM"
-  value       = azurerm_windows_virtual_machine.vm.name
-}
+ }
