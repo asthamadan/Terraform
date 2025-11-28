@@ -12,7 +12,7 @@ terraform {
 
   backend "azurerm" {
     resource_group_name  = "Test_RG1"  # Adjust to your storage RG
-    storage_account_name = "teststorageaccount7838"  # From your storage setup
+    storage_account_name = "teststorageaccount"  # From your storage setup
     container_name       = "tfstate"
     key                  = "modular/prod/terraform.tfstate"
   }
@@ -90,4 +90,5 @@ module "linux_vms" {
   subnet_id             = module.vnet.subnet_id
   storage_blob_endpoint = module.storage.storage_blob_endpoint
 }
+
 
